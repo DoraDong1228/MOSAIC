@@ -534,6 +534,11 @@ html[lang=en] .drop-nav button{white-space:normal;font-size:12px;line-height:1.2
 #portal.school-portal .nutri span,#portal.school-portal .feedback-comment{background:rgba(255,255,255,.52)}
 @media(max-width:760px){.school-portal .school-winter{inset:43px 0 0;background-position:74% bottom}#portal.school-portal #content{padding:10px;margin-top:9vh}}
 @media(prefers-reduced-motion:reduce){.school-winter i{animation:none}}
+#publishSelectionForm .dish-picker{position:relative}
+#publishDishNames{position:absolute;top:100%;left:0;right:0;z-index:5;max-height:min(280px,38vh);overflow-y:auto;background:#fff;border:1px solid #bbc4cc;border-radius:10px;box-shadow:0 6px 18px #27364a21;padding:4px;color:#17212e}
+#publishDishNames [role=option],#publishDishNames .picker-empty{padding:10px 12px;font-size:15px;font-weight:400;overflow-wrap:anywhere}
+#publishDishNames [role=option]{cursor:pointer}
+#publishDishNames [role=option]:hover,#publishDishNames [aria-selected=true]{background:#e9eff3;border-radius:6px}
 </style></head><body><header class="site-header">
  <div class="nav-root" id="navRoot">
   <button class="wordmark" id="navToggle" type="button" aria-expanded="false" aria-controls="mainNav" aria-label="MOSAIC · Navigation"><span class="wordmark-text" aria-hidden="true">M<span class="wordmark-o">o</span>SA<span class="wordmark-i">i</span>C</span><span class="nav-chevron" aria-hidden="true"></span></button>
@@ -845,12 +850,40 @@ function publishOptions(){
 function renderPublish(){
  const names=publishOptions();
  $('content').innerHTML=heading('publish')+`<form class="card" id="publishSelectionForm">
- <label class="field">${tr('dish')}<input id="publishDishName" list="publishDishNames" placeholder="${tr('chooseWarehouseDish')}" autocomplete="off" ${names.length?'':'disabled'}></label>
- <datalist id="publishDishNames">${names.map(n=>`<option value="${esc(n)}"></option>`).join('')}</datalist>
+ <div class="field dish-picker"><label for="publishDishName">${tr('dish')}</label>
+ <input id="publishDishName" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="publishDishNames" placeholder="${txt('点击选择，或输入菜名中的字','Select a dish or type part of its name')}" autocomplete="off" ${names.length?'':'disabled'}>
+ <div id="publishDishNames" role="listbox" aria-label="${tr('dish')}" hidden></div></div>
  <div class="row"><button class="btn" type="submit" ${names.length?'':'disabled'}>${tr('save')}</button></div>
  <div id="publishMsg" class="msg" role="status" aria-live="polite">${names.length?'':tr('warehouseEmpty')}</div>
  </form><div class="card"><h3>${tr('current')}</h3><div id="currentList"></div></div>`+localNote();
- $('publishSelectionForm').onsubmit=e=>{e.preventDefault();publishSelectedDish()};renderCurrent();
+ const input=$('publishDishName'),list=$('publishDishNames');
+ let matches=[],active=-1;
+ function closeList(){
+  list.hidden=true;active=-1;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');
+ }
+ function openList(){
+  const query=input.value.trim().toLowerCase();
+  matches=names.filter(name=>name.toLowerCase().includes(query));
+  active=-1;input.removeAttribute('aria-activedescendant');
+  list.innerHTML=matches.map((name,i)=>`<div role="option" id="publish-opt-${i}" aria-selected="false" data-index="${i}">${esc(name)}</div>`).join('')||`<div class="picker-empty">${txt('没有匹配的菜品','No matching dishes')}</div>`;
+  list.scrollTop=0;list.hidden=false;input.setAttribute('aria-expanded','true');
+ }
+ function selectMatch(i){input.value=matches[i];closeList()}
+ input.onfocus=input.onclick=input.oninput=openList;
+ input.onblur=closeList;
+ list.onmousedown=e=>e.preventDefault();
+ list.onclick=e=>{const item=e.target.closest('[data-index]');if(item)selectMatch(Number(item.dataset.index))};
+ input.onkeydown=e=>{
+  if(e.isComposing||e.keyCode===229)return;
+  if(e.key==='Escape'&&!list.hidden){e.preventDefault();closeList();return}
+  if(e.key==='Enter'&&!list.hidden&&active>=0){e.preventDefault();selectMatch(active);return}
+  if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;
+  e.preventDefault();if(list.hidden)openList();if(!matches.length)return;
+  if(active>=0)list.children[active].setAttribute('aria-selected','false');
+  active=e.key==='ArrowDown'?(active+1)%matches.length:(active<=0?matches.length-1:active-1);
+  const item=list.children[active];item.setAttribute('aria-selected','true');input.setAttribute('aria-activedescendant',item.id);item.scrollIntoView({block:'nearest'});
+ };
+ $('publishSelectionForm').onsubmit=e=>{e.preventDefault();closeList();publishSelectedDish()};renderCurrent();
 }
 function publishSelectedDish(){
  if(!auth||view!=='school'||panel!=='publish')return;
