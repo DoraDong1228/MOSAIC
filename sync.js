@@ -10,7 +10,7 @@
 
   // 按顺序尝试加载 GoEasy SDK，优先本地文件，再走 CDN
   const SDK_URLS = [
-    './goeasy.min.js',
+
     'https://cdn.goeasy.io/goeasy.js',
     'https://cdn.goeasy.io/sdk/goeasy-2.16.13.min.js',
     'https://cdn.goeasy.io/goeasy-2.13.24.min.js'
