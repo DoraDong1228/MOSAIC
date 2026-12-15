@@ -1,18 +1,77 @@
-// sync.js —— 右下角面板 + 稳定二维码显示 + 复制链接
+// sync.js —— GoEasy 国内杭州节点 + 稳定生成二维码面板
 (function () {
-  const SUPABASE_URL = 'https://ahxkfqzrtfcwdlhjawag.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_6KCyeYtN677f7nuWwMfysw_BKG6Hnwr';
+  const GOEASY_APPKEY = 'BC-a5691750022e446dbb5c7f4933a16fbf';
 
   const params = new URLSearchParams(window.location.search);
   const roomFromUrl = params.get('room');
   const isPhone = !!roomFromUrl;
   const room = roomFromUrl || Math.random().toString(36).slice(2, 8).toUpperCase();
 
-  let statusEl = null;
+  const s = document.createElement('script');
+  s.src = 'https://cdn.goeasy.io/goeasy-2.13.24.min.js';
+  s.onload = initGoEasy;
+  s.onerror = () => {
+    document.querySelectorAll('.goeasy-status').forEach(el => {
+      el.textContent = 'GoEasy SDK 加载失败';
+    });
+  };
+  document.head.appendChild(s);
 
-  function getBaseUrl() {
-    if (location.protocol === 'file:') return location.href.split('?')[0];
-    return location.origin + location.pathname;
+  function initGoEasy() {
+    const goEasy = GoEasy.getInstance({
+      host: 'hangzhou.goeasy.io',
+      appkey: GOEASY_APPKEY,
+      modules: ['pubsub']
+    });
+
+    goEasy.connect({
+      onSuccess: () => {
+        document.querySelectorAll('.goeasy-status').forEach(el => {
+          el.textContent = '已连接';
+          el.style.color = '#7CFC9A';
+        });
+      },
+      onFailed: (error) => {
+        document.querySelectorAll('.goeasy-status').forEach(el => {
+          el.textContent = '连接失败: ' + (error && error.content ? error.content : '网络错误');
+        });
+      }
+    });
+
+    if (!isPhone) {
+      goEasy.pubsub.subscribe({
+        channel: `mosaic-room-${room}`,
+        onMessage: (message) => {
+          try {
+            const payload = JSON.parse(message.content);
+            handleRemoteAction(payload);
+          } catch (e) {
+            console.error(e);
+          }
+        }
+      });
+    }
+
+    window.__sendRemote = (action) => {
+      goEasy.pubsub.publish({
+        channel: `mosaic-room-${room}`,
+        message: JSON.stringify({ action, ts: Date.now() })
+      });
+    };
+  }
+
+  function handleRemoteAction(payload) {
+    const action = payload && payload.action;
+    const step = window.innerHeight * 0.85;
+    if (action === 'next') window.scrollBy({ top: step, behavior: 'smooth' });
+    if (action === 'prev') window.scrollBy({ top: -step, behavior: 'smooth' });
+    if (action === 'down') window.scrollBy({ top: window.innerHeight * 0.35, behavior: 'smooth' });
+    if (action === 'up') window.scrollBy({ top: -window.innerHeight * 0.35, behavior: 'smooth' });
+    if (action === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (action === 'fullscreen') {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    }
   }
 
   function showPanel() {
@@ -21,10 +80,10 @@
       return;
     }
 
-    const phoneUrl = `${getBaseUrl()}?room=${room}`;
+    const phoneUrl = `${location.origin + location.pathname}?room=${room}`;
 
     const box = document.createElement('div');
-    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:rgba(0,0,0,.85);color:#fff;padding:12px;border-radius:12px;font:13px/1.5 system-ui,sans-serif;max-width:240px;box-shadow:0 4px 16px rgba(0,0,0,.35);';
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:rgba(0,0,0,.85);color:#fff;padding:12px;border-radius:12px;font:13px/1.5 system-ui,sans-serif;max-width:250px;box-shadow:0 4px 16px rgba(0,0,0,.35);';
 
     const title = document.createElement('div');
     title.style.cssText = 'font-weight:700;margin-bottom:4px;';
@@ -32,24 +91,20 @@
 
     const roomEl = document.createElement('div');
     roomEl.style.cssText = 'margin-bottom:8px;';
-    roomEl.innerHTML = `房间号：<b>${room}</b>`;
+    roomEl.textContent = '房间号：' + room;
 
-    // 用 createElement 创建图片，避免 innerHTML 被转义显示成代码
     const img = document.createElement('img');
     img.width = 160;
     img.height = 160;
     img.alt = '二维码';
     img.style.cssText = 'background:#fff;border-radius:6px;display:block;margin-bottom:8px;';
     img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=' + encodeURIComponent(phoneUrl);
-    img.onerror = function () {
+    img.onerror = () => {
       img.style.display = 'none';
-      const tip = document.createElement('div');
-      tip.style.cssText = 'padding:8px;background:#fff;color:#111;border-radius:6px;font-size:12px;word-break:break-all;margin-bottom:8px;';
-      tip.textContent = '二维码图片加载失败，请复制下方链接到手机打开。';
-      box.insertBefore(tip, statusEl || null);
     };
 
-    statusEl = document.createElement('div');
+    const statusEl = document.createElement('div');
+    statusEl.className = 'goeasy-status';
     statusEl.style.cssText = 'margin-bottom:6px;color:#ffd166;';
     statusEl.textContent = '连接中...';
 
@@ -78,68 +133,16 @@
     document.body.appendChild(box);
   }
 
-  function loadSupabase() {
-    if (window.supabase && window.supabase.createClient) {
-      initSupabase();
-      return;
-    }
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
-    s.onload = initSupabase;
-    s.onerror = () => {
-      if (statusEl) statusEl.textContent = 'SDK加载失败（网络/CDN）';
-    };
-    document.head.appendChild(s);
-  }
-
-  function initSupabase() {
-    try {
-      const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-      const channel = client.channel(`mosaic-room-${room}`, {
-        config: { broadcast: { self: false } }
-      });
-
-      if (!isPhone) {
-        channel.on('broadcast', { event: 'control' }, ({ payload }) => {
-          const action = payload && payload.action;
-          const step = window.innerHeight * 0.85;
-          if (action === 'next') window.scrollBy({ top: step, behavior: 'smooth' });
-          if (action === 'prev') window.scrollBy({ top: -step, behavior: 'smooth' });
-          if (action === 'down') window.scrollBy({ top: window.innerHeight * 0.35, behavior: 'smooth' });
-          if (action === 'up') window.scrollBy({ top: -window.innerHeight * 0.35, behavior: 'smooth' });
-          if (action === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
-          if (action === 'fullscreen') {
-            if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
-            else document.exitFullscreen?.();
-          }
-        });
-      }
-
-      channel.subscribe((status) => {
-        if (!statusEl) return;
-        if (status === 'SUBSCRIBED') {
-          statusEl.textContent = '已连接';
-          statusEl.style.color = '#7CFC9A';
-        } else {
-          statusEl.textContent = '状态：' + status;
-        }
-      });
-
-      window.__sendRemote = (action) => {
-        channel.send({
-          type: 'broadcast',
-          event: 'control',
-          payload: { action, ts: Date.now() }
-        });
-      };
-    } catch (err) {
-      if (statusEl) statusEl.textContent = '连接失败：' + err.message;
-    }
-  }
-
   function buildPhonePanel() {
     const wrap = document.createElement('div');
     wrap.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:100000;padding:12px;background:rgba(0,0,0,.86);display:grid;grid-template-columns:repeat(2,1fr);gap:10px;font:16px system-ui,sans-serif;';
+
+    const statusEl = document.createElement('div');
+    statusEl.className = 'goeasy-status';
+    statusEl.style.cssText = 'grid-column:1/-1;color:#ffd166;font-size:13px;text-align:center;';
+    statusEl.textContent = '连接中...';
+    wrap.appendChild(statusEl);
+
     const buttons = [
       ['prev', '上一页'],
       ['next', '下一页'],
@@ -148,6 +151,7 @@
       ['top', '回到顶部'],
       ['fullscreen', '切换全屏']
     ];
+
     buttons.forEach(([action, label]) => {
       const b = document.createElement('button');
       b.textContent = label;
@@ -157,17 +161,13 @@
       };
       wrap.appendChild(b);
     });
+
     document.body.appendChild(wrap);
   }
 
-  function start() {
-    showPanel();
-    loadSupabase();
-  }
-
   if (document.readyState === 'loading') {
-    window.addEventListener('DOMContentLoaded', start);
+    window.addEventListener('DOMContentLoaded', showPanel);
   } else {
-    start();
+    showPanel();
   }
 })();
