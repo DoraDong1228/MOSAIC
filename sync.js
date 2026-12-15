@@ -8,12 +8,9 @@
   const isPhone = !!roomFromUrl;
   const room = roomFromUrl || Math.random().toString(36).slice(2, 8).toUpperCase();
 
-  // 按顺序尝试加载 GoEasy SDK，优先本地文件，再走 CDN
   const SDK_URLS = [
-
-    'https://cdn.goeasy.io/goeasy.js',
-    'https://cdn.goeasy.io/sdk/goeasy-2.16.13.min.js',
-    'https://cdn.goeasy.io/goeasy-2.13.24.min.js'
+    './goeasy-lite.min.js',
+    'https://cdn.jsdelivr.net/npm/goeasy-lite@2.13.24/goeasy-lite.min.js'
   ];
 
   let sdkIndex = 0;
@@ -38,7 +35,7 @@
     s.async = true;
 
     s.onload = () => {
-      if (window.GoEasy) {
+      if (typeof window.GoEasy?.getInstance === 'function') {
         initGoEasy();
       } else {
         loadNextSDK();
