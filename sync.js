@@ -1,4 +1,4 @@
-// sync.js —— 立即显示右下角二维码面板 + Supabase 实时连接
+// sync.js —— 右下角面板 + 稳定二维码显示 + 复制链接
 (function () {
   const SUPABASE_URL = 'https://ahxkfqzrtfcwdlhjawag.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_6KCyeYtN677f7nuWwMfysw_BKG6Hnwr';
@@ -8,58 +8,76 @@
   const isPhone = !!roomFromUrl;
   const room = roomFromUrl || Math.random().toString(36).slice(2, 8).toUpperCase();
 
-  let panelBuilt = false;
   let statusEl = null;
-  let qrImg = null;
 
   function getBaseUrl() {
-    if (location.protocol === 'file:') {
-      return location.href.split('?')[0];
-    }
+    if (location.protocol === 'file:') return location.href.split('?')[0];
     return location.origin + location.pathname;
   }
 
-  // 1. 无论 Supabase 是否连上，立刻显示右下角面板
-  function showInitialPanel() {
-    if (panelBuilt) return;
-    panelBuilt = true;
-
-    const base = getBaseUrl();
-    const phoneUrl = `${base}?room=${room}`;
-
+  function showPanel() {
     if (isPhone) {
       buildPhonePanel();
       return;
     }
 
+    const phoneUrl = `${getBaseUrl()}?room=${room}`;
+
     const box = document.createElement('div');
-    box.id = 'mosaic-qr-panel';
-    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:rgba(0,0,0,.82);color:#fff;padding:12px;border-radius:12px;font:13px/1.5 system-ui,sans-serif;max-width:230px;box-shadow:0 4px 16px rgba(0,0,0,.3);';
-    box.innerHTML = `
-      <div style="font-weight:700;margin-bottom:4px;">手机扫码控制</div>
-      <div style="margin-bottom:6px;">房间号：<b>${room}</b></div>
-      < img id="mosaic-qr-img" alt="二维码" width="160" height="160"
-        src="https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(phoneUrl)}"
-        style="background:#fff;border-radius:6px;display:block;margin-bottom:6px;">
-      <div id="mosaic-qr-status" style="margin-bottom:4px;color:#ffd166;">连接中...</div>
-      <div style="word-break:break-all;opacity:.85;font-size:12px;">${phoneUrl}</div>
-    `;
-    document.body.appendChild(box);
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:rgba(0,0,0,.85);color:#fff;padding:12px;border-radius:12px;font:13px/1.5 system-ui,sans-serif;max-width:240px;box-shadow:0 4px 16px rgba(0,0,0,.35);';
 
-    statusEl = document.getElementById('mosaic-qr-status');
-    qrImg = document.getElementById('mosaic-qr-img');
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:700;margin-bottom:4px;';
+    title.textContent = '手机扫码控制';
 
-    // 二维码图片加载失败兜底
-    qrImg.onerror = () => {
-      qrImg.style.display = 'none';
-      const fallback = document.createElement('div');
-      fallback.style.cssText = 'padding:8px;background:#fff;color:#111;border-radius:6px;font-size:12px;word-break:break-all;margin-bottom:6px;';
-      fallback.textContent = '二维码图片加载失败，请手动复制下方链接在手机打开：' + phoneUrl;
-      box.insertBefore(fallback, statusEl);
+    const roomEl = document.createElement('div');
+    roomEl.style.cssText = 'margin-bottom:8px;';
+    roomEl.innerHTML = `房间号：<b>${room}</b>`;
+
+    // 用 createElement 创建图片，避免 innerHTML 被转义显示成代码
+    const img = document.createElement('img');
+    img.width = 160;
+    img.height = 160;
+    img.alt = '二维码';
+    img.style.cssText = 'background:#fff;border-radius:6px;display:block;margin-bottom:8px;';
+    img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=' + encodeURIComponent(phoneUrl);
+    img.onerror = function () {
+      img.style.display = 'none';
+      const tip = document.createElement('div');
+      tip.style.cssText = 'padding:8px;background:#fff;color:#111;border-radius:6px;font-size:12px;word-break:break-all;margin-bottom:8px;';
+      tip.textContent = '二维码图片加载失败，请复制下方链接到手机打开。';
+      box.insertBefore(tip, statusEl || null);
     };
+
+    statusEl = document.createElement('div');
+    statusEl.style.cssText = 'margin-bottom:6px;color:#ffd166;';
+    statusEl.textContent = '连接中...';
+
+    const linkEl = document.createElement('div');
+    linkEl.style.cssText = 'word-break:break-all;opacity:.85;font-size:12px;margin-bottom:8px;';
+    linkEl.textContent = phoneUrl;
+
+    const copyBtn = document.createElement('button');
+    copyBtn.textContent = '复制手机链接';
+    copyBtn.style.cssText = 'width:100%;padding:8px;border:0;border-radius:8px;background:#fff;color:#111;cursor:pointer;';
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(phoneUrl);
+        copyBtn.textContent = '已复制';
+      } catch {
+        copyBtn.textContent = '请手动复制上方链接';
+      }
+    };
+
+    box.appendChild(title);
+    box.appendChild(roomEl);
+    box.appendChild(img);
+    box.appendChild(statusEl);
+    box.appendChild(linkEl);
+    box.appendChild(copyBtn);
+    document.body.appendChild(box);
   }
 
-  // 2. 加载 Supabase SDK 并连接
   function loadSupabase() {
     if (window.supabase && window.supabase.createClient) {
       initSupabase();
@@ -76,7 +94,6 @@
 
   function initSupabase() {
     try {
-      // 避免和全局 supabase 变量名冲突
       const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
       const channel = client.channel(`mosaic-room-${room}`, {
         config: { broadcast: { self: false } }
@@ -84,42 +101,39 @@
 
       if (!isPhone) {
         channel.on('broadcast', { event: 'control' }, ({ payload }) => {
-          handleRemoteAction(payload);
+          const action = payload && payload.action;
+          const step = window.innerHeight * 0.85;
+          if (action === 'next') window.scrollBy({ top: step, behavior: 'smooth' });
+          if (action === 'prev') window.scrollBy({ top: -step, behavior: 'smooth' });
+          if (action === 'down') window.scrollBy({ top: window.innerHeight * 0.35, behavior: 'smooth' });
+          if (action === 'up') window.scrollBy({ top: -window.innerHeight * 0.35, behavior: 'smooth' });
+          if (action === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
+          if (action === 'fullscreen') {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+            else document.exitFullscreen?.();
+          }
         });
       }
 
       channel.subscribe((status) => {
-        console.log('Supabase status:', status);
-        if (statusEl) statusEl.textContent = '状态：' + status;
-        if (status === 'SUBSCRIBED' && statusEl) {
+        if (!statusEl) return;
+        if (status === 'SUBSCRIBED') {
           statusEl.textContent = '已连接';
+          statusEl.style.color = '#7CFC9A';
+        } else {
+          statusEl.textContent = '状态：' + status;
         }
       });
 
-      window.__sendRemote = (action, value) => {
+      window.__sendRemote = (action) => {
         channel.send({
           type: 'broadcast',
           event: 'control',
-          payload: { action, value, ts: Date.now() }
+          payload: { action, ts: Date.now() }
         });
       };
     } catch (err) {
-      console.error(err);
       if (statusEl) statusEl.textContent = '连接失败：' + err.message;
-    }
-  }
-
-  function handleRemoteAction(payload) {
-    const action = payload && payload.action;
-    const step = window.innerHeight * 0.85;
-    if (action === 'next') window.scrollBy({ top: step, behavior: 'smooth' });
-    if (action === 'prev') window.scrollBy({ top: -step, behavior: 'smooth' });
-    if (action === 'down') window.scrollBy({ top: window.innerHeight * 0.35, behavior: 'smooth' });
-    if (action === 'up') window.scrollBy({ top: -window.innerHeight * 0.35, behavior: 'smooth' });
-    if (action === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (action === 'fullscreen') {
-      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
-      else document.exitFullscreen?.();
     }
   }
 
@@ -147,7 +161,7 @@
   }
 
   function start() {
-    showInitialPanel();
+    showPanel();
     loadSupabase();
   }
 
