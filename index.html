@@ -6976,82 +6976,123 @@ License: GPL-3+
   const room = roomFromUrl || Math.random().toString(36).slice(2, 8).toUpperCase();
 
   const sdk = window.GoEasy;
-  let goEasyInstance = null;
-
-  function setStatus(text, color) {
+  const channel = 'mosaic-room-' + room;
+  const green = '#7CFC9A', red = '#ff8a8a';
+  let pending = '', timer;
+  function setStatus(text, color = green) {
     document.querySelectorAll('.goeasy-status').forEach(el => {
       el.textContent = text;
-      if (color) el.style.color = color;
+      el.style.color = color;
     });
   }
 
+  let closeButton;
+
   function initGoEasy() {
     try {
-      const goEasy = sdk.getInstance({
-        host: HOST,
-        appkey: GOEASY_APPKEY,
-        modules: ['pubsub']
-      });
-      goEasyInstance = goEasy;
-
-      goEasy.connect({
-        onSuccess: () => {
-          if (isPhone) setStatus('已连接', '#7CFC9A');
-
-          // 大屏端：订阅当前房间
-          if (!isPhone) {
-            goEasy.pubsub.subscribe({
-              channel: `mosaic-room-${room}`,
-              onMessage: (message) => {
-                try {
-                  const payload = JSON.parse(message.content);
-                  handleRemoteAction(payload);
-                } catch (e) {
-                  console.error('消息解析失败', e);
-                }
-              },
-              onSuccess: () => setStatus('已连接', '#7CFC9A'),
-              onFailed: (err) => setStatus('订阅失败：' + err.code, '#ff8a8a')
-            });
+      const client = sdk.getInstance({host: HOST, appkey: GOEASY_APPKEY, modules: ['pubsub']});
+      const fail = label => err => setStatus(label + ' ' + (err?.code ?? err?.content ?? ''), red);
+      function send(data) {
+        client.pubsub.publish({channel, message: JSON.stringify(data), onFailed: err => {
+          if (data.id === pending) clearTimeout(timer);
+          fail('发送失败')(err);
+        }});
+      }
+      function request(action) {
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+        pending = id;
+        clearTimeout(timer);
+        setStatus('等待电脑回应…', '#ffd166');
+        timer = setTimeout(() => setStatus('电脑未回应，请重扫当前二维码', red), 5000);
+        send({action, id, ts: Date.now()});
+      }
+      function receive(message) {
+        let data;
+        try { data = JSON.parse(message.content); } catch { return; }
+        if (!data) return;
+        if (isPhone) {
+          if (data.ack && data.ack === pending) {
+            clearTimeout(timer);
+            pending = '';
+            setStatus(data.result);
           }
-        },
-        onFailed: (error) => {
-          const msg = error && error.content ? error.content : '连接失败';
-          setStatus('连接失败：' + msg, '#ff8a8a');
+          return;
         }
+        if (!data.action) return;
+        let result;
+        try { result = handleRemoteAction(data.action); }
+        catch { result = '操作失败，请刷新电脑页面'; }
+        if (!result) return;
+        if (closeButton && closeButton.isConnected) closeButton.style.display = 'grid';
+        setStatus(result);
+        if (data.id) send({ack:data.id, result});
+      }
+      client.connect({
+        onSuccess: () => client.pubsub.subscribe({
+          channel, onMessage: receive, onFailed: fail('订阅失败'),
+          onSuccess: () => {
+            if (isPhone) {
+              window.__sendRemote = request;
+              request('ping');
+            } else setStatus('已连接 · 等待扫码');
+          }
+        }),
+        onFailed: fail('连接失败')
       });
-
-      // 手机端发送遥控指令
-      window.__sendRemote = (action) => {
-        if (!goEasyInstance) return;
-        goEasyInstance.pubsub.publish({
-          channel: `mosaic-room-${room}`,
-          message: JSON.stringify({ action, ts: Date.now() }),
-          onFailed: (err) => console.error('发送失败', err)
-        });
-      };
-    } catch (err) {
-      console.error(err);
-      setStatus('初始化失败：' + err.message, '#ff8a8a');
-    }
+    } catch (err) { setStatus('初始化失败：' + err.message, red); }
   }
 
-  function handleRemoteAction(payload) {
-    const action = payload && payload.action;
-    const h = window.innerHeight;
-
-    if (action === 'next') window.scrollBy({ top: h * 0.85, behavior: 'smooth' });
-    if (action === 'prev') window.scrollBy({ top: -h * 0.85, behavior: 'smooth' });
-    if (action === 'down') window.scrollBy({ top: h * 0.35, behavior: 'smooth' });
-    if (action === 'up') window.scrollBy({ top: -h * 0.35, behavior: 'smooth' });
-    if (action === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
+  function handleRemoteAction(action) {
+    if (action === 'ping') return '已配对 · ' + room;
     if (action === 'fullscreen') {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen?.();
-      } else {
-        document.exitFullscreen?.();
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+        return '已请求退出全屏';
+      }
+      return '请在电脑上按 F11 进入全屏';
+    }
+    if (!['next','prev','down','up','top','student','school'].includes(action)) return;
+    if (document.querySelector('dialog[open]')) return '请先在电脑上完成弹窗操作';
+    const forward = action === 'next' || action === 'down';
+    if (view === 'home') {
+      if (action === 'student' || action === 'school') {
+        setSunnyMode(true);
+        document.getElementById(action + 'Entry').click();
+        return '已打开入口，请在电脑上完成登录';
+      }
+      if (forward && document.getElementById('home').classList.contains('is-sunny')) {
+        return '请选择学生入口或学校入口';
+      }
+      setSunnyMode(forward);
+      return forward ? '已展开入口' : '已返回首页';
+    }
+    if (action === 'student' || action === 'school') return '请先在电脑上退出当前账号';
+    const pane = document.getElementById('content');
+    stopNavigation();
+    if (action === 'next' || action === 'prev') {
+      const start = glassTop(pane);
+      const targets = portalTabs().map(key => {
+        const section = document.getElementById('section-' + key);
+        const node = section?.querySelector('.today-sheet') || section;
+        return node && {key, distance: node.getBoundingClientRect().top - start};
+      }).filter(Boolean);
+      const target = forward ? targets.find(t => t.distance > 12)
+        : targets.reverse().find(t => t.distance < -12);
+      if (target && (!forward || pane.scrollTop + pane.clientHeight < pane.scrollHeight - 2)) {
+        if (forward && target.key === portalTabs()[0]) enterStudentMenu();
+        else navigateTab(target.key);
+        return forward ? '已翻到下一页' : '已翻到上一页';
       }
     }
+    const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    const step = Math.round(pane.clientHeight * 0.35);
+    let top = pane.scrollTop + (forward ? step : -step);
+    if (action === 'top' || action === 'prev') top = 0;
+    if (action === 'next') top = limit;
+    top = Math.max(0, Math.min(limit, top));
+    if (Math.abs(top - pane.scrollTop) < 1) return forward ? '已到底部' : '已在顶部';
+    pane.scrollTo({top, behavior:'smooth'});
+    return action === 'top' ? '已回到顶部' : forward ? '已向下滚动' : '已向上滚动';
   }
 
   function showPanel() {
@@ -7065,7 +7106,7 @@ License: GPL-3+
 
   // 电脑大屏右下角二维码面板
   function buildScreenPanel() {
-    const phoneUrl = `${location.origin + location.pathname}?room=${room}&v=3`;
+    const phoneUrl = `${location.origin + location.pathname}?room=${room}&v=5`;
 
     const box = document.createElement('div');
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:rgba(0,0,0,.86);color:#fff;padding:12px;border-radius:12px;font:13px/1.5 system-ui,sans-serif;max-width:250px;box-shadow:0 4px 16px rgba(0,0,0,.35);';
@@ -7120,6 +7161,14 @@ License: GPL-3+
       }
     };
 
+    closeButton = document.createElement('button');
+    closeButton.type = 'button';
+    closeButton.setAttribute('aria-label', '关闭二维码面板');
+    closeButton.title = '隐藏二维码，继续遥控';
+    closeButton.textContent = '×';
+    closeButton.style.cssText = 'display:none;position:absolute;top:5px;right:5px;width:32px;height:32px;place-items:center;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:white;font:22px/1 Arial,sans-serif;cursor:pointer;';
+    closeButton.addEventListener('click', () => box.remove());
+    box.appendChild(closeButton);
     box.appendChild(title);
     box.appendChild(roomEl);
     box.appendChild(img);
@@ -7141,6 +7190,8 @@ License: GPL-3+
     wrap.appendChild(statusEl);
 
     const buttons = [
+      ['student', '学生入口'],
+      ['school', '学校入口'],
       ['prev', '上一页'],
       ['next', '下一页'],
       ['up', '向上滚动'],
