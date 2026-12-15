@@ -6973,7 +6973,17 @@ License: GPL-3+
   const params = new URLSearchParams(window.location.search);
   const roomFromUrl = params.get('room');
   const isPhone = !!roomFromUrl;
-  const room = roomFromUrl || Math.random().toString(36).slice(2, 8).toUpperCase();
+  function screenRoom() {
+    const fresh = Math.random().toString(36).slice(2, 8).toUpperCase();
+    try {
+      const reload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+      const previous = sessionStorage.getItem('mosaic.screenRoom.v6');
+      if (reload && previous) return previous;
+      sessionStorage.setItem('mosaic.screenRoom.v6', fresh);
+    } catch {}
+    return fresh;
+  }
+  const room = roomFromUrl || screenRoom();
 
   const sdk = window.GoEasy;
   const channel = 'mosaic-room-' + room;
@@ -6986,7 +6996,7 @@ License: GPL-3+
     });
   }
 
-  let closeButton;
+  let closeButton, revealQR;
 
   function initGoEasy() {
     try {
@@ -6994,7 +7004,12 @@ License: GPL-3+
       const fail = label => err => setStatus(label + ' ' + (err?.code ?? err?.content ?? ''), red);
       function send(data) {
         client.pubsub.publish({channel, message: JSON.stringify(data), onFailed: err => {
-          if (data.id === pending) clearTimeout(timer);
+          if (data.id && pending !== data.id) return;
+          if (data.action === 'ping') return;
+          if (data.id) {
+            clearTimeout(timer);
+            pending = '';
+          }
           fail('发送失败')(err);
         }});
       }
@@ -7002,9 +7017,20 @@ License: GPL-3+
         const id = Date.now().toString(36) + Math.random().toString(36).slice(2,8);
         pending = id;
         clearTimeout(timer);
-        setStatus('等待电脑回应…', '#ffd166');
-        timer = setTimeout(() => setStatus('电脑未回应，请重扫当前二维码', red), 5000);
-        send({action, id, ts: Date.now()});
+        let attempts = 0;
+        const pairing = action === 'ping';
+        function transmit() {
+          if (pending !== id) return;
+          attempts++;
+          setStatus(pairing ? '正在配对 ' + attempts + '/4' : '等待电脑回应…', '#ffd166');
+          timer = setTimeout(() => {
+            if (pending !== id) return;
+            if (pairing && attempts < 4) return transmit();
+            setStatus(pairing ? '未收到回执，请核对房间号或点此重连' : '操作结果未知，点此重连', red);
+          }, pairing ? 3000 : 8000);
+          send({action, id, ts: Date.now()});
+        }
+        transmit();
       }
       function receive(message) {
         let data;
@@ -7034,7 +7060,10 @@ License: GPL-3+
             if (isPhone) {
               window.__sendRemote = request;
               request('ping');
-            } else setStatus('已连接 · 等待扫码');
+            } else {
+              revealQR();
+              setStatus('已连接 · 等待扫码');
+            }
           }
         }),
         onFailed: fail('连接失败')
@@ -7106,7 +7135,7 @@ License: GPL-3+
 
   // 电脑大屏右下角二维码面板
   function buildScreenPanel() {
-    const phoneUrl = `${location.origin + location.pathname}?room=${room}&v=5`;
+    const phoneUrl = `${location.origin + location.pathname}?room=${room}&v=6`;
 
     const box = document.createElement('div');
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;background:rgba(0,0,0,.86);color:#fff;padding:12px;border-radius:12px;font:13px/1.5 system-ui,sans-serif;max-width:250px;box-shadow:0 4px 16px rgba(0,0,0,.35);';
@@ -7171,9 +7200,17 @@ License: GPL-3+
     box.appendChild(closeButton);
     box.appendChild(title);
     box.appendChild(roomEl);
+    img.style.visibility = "hidden";
     box.appendChild(img);
     box.appendChild(statusEl);
     box.appendChild(linkEl);
+    copyBtn.disabled = true;
+    linkEl.style.visibility = 'hidden';
+    revealQR = () => {
+      img.style.visibility = 'visible';
+      linkEl.style.visibility = 'visible';
+      copyBtn.disabled = false;
+    };
     box.appendChild(copyBtn);
     document.body.appendChild(box);
   }
@@ -7187,7 +7224,12 @@ License: GPL-3+
     statusEl.className = 'goeasy-status';
     statusEl.style.cssText = 'grid-column:1/-1;color:#ffd166;font-size:13px;text-align:center;';
     statusEl.textContent = '连接中...';
-    wrap.appendChild(statusEl);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.style.cssText = 'grid-column:1/-1;background:transparent;color:#fff;border:0;font-size:13px;padding:4px;';
+    retry.textContent = '房间 ' + room + ' · 重新配对';
+    retry.onclick = () => window.__sendRemote ? window.__sendRemote('ping') : location.reload();
+    wrap.append(statusEl, retry);
 
     const buttons = [
       ['student', '学生入口'],
